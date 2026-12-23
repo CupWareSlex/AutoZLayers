@@ -4,8 +4,8 @@
     "id": "daviegunz21.auto-layers",
     "name": "Auto Layers",
     "version": "v1.5.0",
-    "developer": "daviegunz21",
-    "description": "Sort objects into editor layers, by button or as you place them.",
+    "developer": "Areoxgmd",
+    "description": "Automatically assign layers to your layout.",
     "settings": {
         "enabled": { "type": "bool", "name": "Mod Enabled", "default": true },
         "auto-place": { "type": "bool", "name": "Auto Assign On Place", "default": false },
