@@ -3,15 +3,17 @@
 #include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/ui/NineSlice.hpp>
 #include <algorithm>
-#include <cctype>
 #include <map>
 #include <sstream>
 
 using namespace geode::prelude;
 using Rules = std::map<int, int>;
 
-static ccColor3B const EDGE {0, 0, 0}, BODY {28, 28, 34}, ROW {44, 44, 54},
-    HEADER {24, 34, 56}, GREY {42, 68, 112}, LIGHT {138, 98, 30}, GREEN {44, 112, 38};
+// GD's own button textures
+static char const* const GREEN = "GJ_button_01.png";
+static char const* const BLUE = "GJ_button_02.png";
+static char const* const GREY = "GJ_button_04.png";
+static char const* const RED = "GJ_button_06.png";
 
 enum Category { BLOCKS, HAZARDS, PORTALS, ORBS, TRIGGERS, DECO, NONE };
 static char const* const NAMES[] = {"Blocks", "Hazards", "Portals", "Orbs", "Triggers", "Deco"};
@@ -91,51 +93,28 @@ static int layerFor(GameObject* object, Rules const& rules) {
     return category == NONE ? -1 : num(KEYS[category]);
 }
 
-// drawn double size then halved so the corners stay neat
-static CCNode* rounded(CCSize size, ccColor3B color) {
-    auto box = NineSlice::create("square02b_001.png");
-    box->setContentSize(size * 2);
-    box->setScale(0.5f);
-    box->setColor(color);
+static NineSlice* frame(char const* texture, CCSize size, float scale) {
+    auto box = NineSlice::create(texture);
+    box->setContentSize(size / scale);
+    box->setScale(scale);
     return box;
 }
 
-// gold GD font for words, big GD font for numbers and symbols
-static void boldText(CCNode* parent, std::string const& value, CCPoint position, float width) {
-    bool words = std::any_of(value.begin(), value.end(), [](unsigned char c) {
-        return std::isalpha(c);
-    });
-    auto label = CCLabelBMFont::create(value.c_str(), words ? "goldFont.fnt" : "bigFont.fnt");
-    label->limitLabelWidth(width, words ? 0.75f : 0.65f, 0.1f);
-    label->setPosition(position);
-    parent->addChild(label, 1);
+static void label(CCNode* parent, std::string const& value, CCPoint position, float width) {
+    auto text = CCLabelBMFont::create(value.c_str(), "bigFont.fnt");
+    text->limitLabelWidth(width, 0.55f, 0.1f);
+    text->setPosition(position);
+    parent->addChild(text, 1);
 }
 
-static CCNode* buttonFace(std::string const& title, CCSize size, ccColor3B color) {
+static CCNode* buttonFace(std::string const& title, CCSize size, char const* texture) {
     auto face = CCNode::create();
     face->setContentSize(size);
     face->setAnchorPoint({0.5f, 0.5f});
-    CCPoint center {size.width / 2, size.height / 2};
-
-    auto edge = rounded(size, EDGE);
-    edge->setPosition(center);
-    face->addChild(edge);
-
-    auto base = rounded({size.width - 4, size.height - 4}, color);
-    base->setPosition(center);
-    face->addChild(base);
-
-    // lighter top half, like GD's glossy buttons
-    ccColor3B shine {
-        static_cast<GLubyte>(std::min(color.r + 30, 255)),
-        static_cast<GLubyte>(std::min(color.g + 30, 255)),
-        static_cast<GLubyte>(std::min(color.b + 30, 255))
-    };
-    auto top = rounded({size.width - 8, size.height / 2 - 3}, shine);
-    top->setPosition({center.x, center.y + size.height / 4 - 1});
-    face->addChild(top);
-
-    boldText(face, title, {center.x, center.y + 1}, size.width - 9);
+    auto back = frame(texture, size, 0.7f);
+    back->setPosition({size.width / 2, size.height / 2});
+    face->addChild(back);
+    label(face, title, {size.width / 2, size.height / 2 + 2}, size.width - 10);
     return face;
 }
 
@@ -168,7 +147,7 @@ class $modify(AutoLayerUI, EditorUI) {
         if (!EditorUI::init(editor)) return false;
         auto size = CCDirector::get()->getWinSize();
 
-        auto button = buttonFace("Layers", {74, 32}, GREY);
+        auto button = buttonFace("Layers", {74, 32}, GREEN);
         button->setPosition({
             size.width * num("button-x") / 100.f,
             size.height * num("button-y") / 100.f
@@ -214,20 +193,23 @@ class $modify(AutoLayerUI, EditorUI) {
         return nullptr;
     }
 
-    void box(CCPoint position, CCSize size, ccColor3B color) {
-        auto back = rounded(size, color);
+    // darker strip behind each row, like GD's lists
+    void shade(CCPoint position, CCSize size) {
+        auto back = frame("square02b_001.png", size, 0.5f);
+        back->setColor({0, 0, 0});
+        back->setOpacity(90);
         back->setPosition(position);
         m_fields->panel->addChild(back);
     }
 
     void text(std::string const& value, CCPoint position, float width) {
-        boldText(m_fields->panel, value, position, width);
+        label(m_fields->panel, value, position, width);
     }
 
     template <class Action>
-    void press(std::string const& title, CCPoint position, float width, Action action, ccColor3B color = GREY) {
+    void press(std::string const& title, CCPoint position, float width, Action action, char const* texture = GREEN) {
         auto item = CCMenuItemExt::createSpriteExtra(
-            buttonFace(title, {width, 30}, color),
+            buttonFace(title, {width, 30}, texture),
             [this, action](auto) {
                 action();
                 m_fields->dirty = true;
@@ -245,8 +227,8 @@ class $modify(AutoLayerUI, EditorUI) {
     }
 
     void row(float y, std::string const& name) {
-        this->box({160, y}, {304, 34}, ROW);
-        this->text(name, {55, y}, 86);
+        this->shade({160, y}, {300, 34});
+        this->text(name, {56, y}, 82);
     }
 
     void rebuild() {
@@ -254,23 +236,23 @@ class $modify(AutoLayerUI, EditorUI) {
         f->dirty = false;
         f->panel->removeAllChildren();
 
-        this->box({160, 125}, {320, 250}, EDGE);
-        this->box({160, 125}, {314, 244}, BODY);
-        this->box({160, 228}, {304, 32}, HEADER);
-        this->text(f->view == NONE ? "Auto Layers" : NAMES[f->view], {150, 229}, 200);
+        auto back = frame("GJ_square01.png", {320, 250}, 0.8f);
+        back->setPosition({160, 125});
+        f->panel->addChild(back);
+        this->text(f->view == NONE ? "Auto Layers" : NAMES[f->view], {160, 229}, 200);
 
         f->menu = CCMenu::create();
         f->menu->setPosition({0, 0});
         f->panel->addChild(f->menu, 2);
-        this->press("X", {294, 228}, 32, [this] { m_fields->open = false; });
+        this->press("X", {292, 228}, 32, [this] { m_fields->open = false; }, RED);
 
         if (f->view != NONE) return this->drawList();
 
         char const* tabs[] = {"Basics", "Gameplay", "Tools"};
         for (int i = 0; i < 3; i++) {
-            this->press(tabs[i], {58.f + i * 102, 192}, 100, [this, i] {
+            this->press(tabs[i], {60.f + i * 100, 192}, 96, [this, i] {
                 m_fields->tab = i;
-            }, f->tab == i ? LIGHT : HEADER);
+            }, f->tab == i ? BLUE : GREY);
         }
 
         if (f->tab == 0) {
@@ -284,7 +266,7 @@ class $modify(AutoLayerUI, EditorUI) {
         } else {
             this->drawTools();
         }
-        this->press("Layer Whole Level", {160, 28}, 220, [this] { this->confirmSort(); }, GREEN);
+        this->press("Layer Whole Level", {160, 30}, 220, [this] { this->confirmSort(); });
     }
 
     void categoryRow(float y, int category) {
@@ -292,7 +274,7 @@ class $modify(AutoLayerUI, EditorUI) {
         this->stepper(y, num(KEYS[category]), [this, category](int s) {
             this->setCategory(category, num(KEYS[category]) + s, false);
         });
-        this->press("Edit", {260, y}, 74, [this, category] {
+        this->press("Edit", {258, y}, 74, [this, category] {
             m_fields->view = category;
             m_fields->page = 0;
         });
@@ -305,7 +287,7 @@ class $modify(AutoLayerUI, EditorUI) {
             auto rules = loadRules();
             int layer = rules.count(id) ? rules[id] : object->m_editorLayer;
             this->stepper(150, layer, [this, id, layer](int s) { this->setObject(id, layer + s); });
-            this->press("Reset", {260, 150}, 74, [id] {
+            this->press("Reset", {258, 150}, 74, [id] {
                 auto rules = loadRules();
                 rules.erase(id);
                 saveRules(rules);
@@ -340,7 +322,7 @@ class $modify(AutoLayerUI, EditorUI) {
             int line = index++ - m_fields->page * 4;
             if (line < 0 || line >= 4) continue;
             float y = 192 - line * 34;
-            this->box({160, y}, {304, 32}, ROW);
+            this->shade({160, y}, {300, 32});
             if (auto icon = GameObject::createWithKey(id)) {
                 auto size = icon->getContentSize();
                 icon->setScale(24.f / std::max({size.width, size.height, 1.f}));
@@ -353,15 +335,15 @@ class $modify(AutoLayerUI, EditorUI) {
         }
         if (found.empty()) this->text("None in this level yet", {160, 140}, 260);
 
-        this->press("<", {34, 56}, 44, [this] { m_fields->page--; });
-        this->text(fmt::format("Page {}/{}", m_fields->page + 1, pages), {160, 56}, 130);
-        this->press(">", {286, 56}, 44, [this] { m_fields->page++; });
+        this->press("<", {34, 57}, 44, [this] { m_fields->page--; });
+        this->text(fmt::format("Page {}/{}", m_fields->page + 1, pages), {160, 57}, 130);
+        this->press(">", {286, 57}, 44, [this] { m_fields->page++; });
 
-        this->row(21, "Set all");
-        this->stepper(21, num(KEYS[view]), [this, view](int s) {
+        this->row(24, "Set all");
+        this->stepper(24, num(KEYS[view]), [this, view](int s) {
             this->setCategory(view, num(KEYS[view]) + s, true);
         });
-        this->press("Back", {260, 21}, 74, [this] { m_fields->view = NONE; });
+        this->press("Back", {258, 24}, 74, [this] { m_fields->view = NONE; });
     }
 
     void setObject(int id, int layer) {
@@ -455,6 +437,7 @@ class $modify(AutoLayerUI, EditorUI) {
             f->open = !f->open;
             f->dirty = true;
             if (f->open) {
+                FMODAudioEngine::sharedEngine()->playEffect("playSound_01.ogg");
                 f->panel->stopAllActions();
                 f->panel->setScale(0.7f);
                 f->panel->runAction(CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.f)));
