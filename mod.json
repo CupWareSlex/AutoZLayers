@@ -3,7 +3,7 @@
     "gd": { "win": "2.2091", "android": "2.2091" },
     "id": "daviegunz21.auto-layers",
     "name": "Auto Layers",
-    "version": "v1.4.0",
+    "version": "v1.5.0",
     "developer": "daviegunz21",
     "description": "Sort objects into editor layers, by button or as you place them.",
     "settings": {
@@ -11,11 +11,12 @@
         "auto-place": { "type": "bool", "name": "Auto Assign On Place", "default": false },
         "block-layer": { "type": "int", "name": "Block Layer", "default": 1, "min": 0, "max": 999 },
         "hazard-layer": { "type": "int", "name": "Hazard Layer", "default": 2, "min": 0, "max": 999 },
-        "portal-layer": { "type": "int", "name": "Portal and Orb Layer", "default": 4, "min": 0, "max": 999 },
-        "sort-deco": { "type": "bool", "name": "Sort Decoration", "default": false },
-        "deco-layer": { "type": "int", "name": "Main Deco Layer", "default": 3, "min": 0, "max": 999 },
+        "deco-layer": { "type": "int", "name": "Deco Layer", "default": 3, "min": 0, "max": 999 },
+        "all-portal-layer": { "type": "int", "name": "Portal Layer", "default": 5, "min": 0, "max": 999 },
+        "orb-layer": { "type": "int", "name": "Orb Layer", "default": 6, "min": 0, "max": 999 },
+        "trigger-layer": { "type": "int", "name": "Trigger Layer", "default": 7, "min": 0, "max": 999 },
         "custom-layers": { "type": "string", "name": "Custom Layers (ID:layer)", "default": "", "filter": "0123456789:, " },
-        "button-size": { "type": "float", "name": "Button Size", "default": 0.5, "min": 0.2, "max": 1.5 },
+        "button-size": { "type": "float", "name": "Button Size", "default": 0.6, "min": 0.3, "max": 1.5 },
         "button-x": { "type": "int", "name": "Button X (%)", "default": 25, "min": 0, "max": 100 },
         "button-y": { "type": "int", "name": "Button Y (%)", "default": 78, "min": 0, "max": 100 }
     }
