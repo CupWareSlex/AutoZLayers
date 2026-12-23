@@ -9,8 +9,8 @@
 using namespace geode::prelude;
 using Rules = std::map<int, int>;
 
-static ccColor3B const EDGE {205, 95, 15}, BODY {255, 160, 55}, ROW {255, 190, 105},
-    HEADER {235, 110, 20}, GREY {135, 135, 142}, DARK {80, 80, 88}, GREEN {90, 185, 60};
+static ccColor3B const EDGE {18, 18, 20}, BODY {46, 46, 52}, ROW {66, 66, 74},
+    HEADER {30, 30, 34}, GREY {112, 112, 122}, LIGHT {170, 170, 182}, GREEN {80, 165, 60};
 
 enum Category { BLOCKS, HAZARDS, PORTALS, ORBS, TRIGGERS, DECO, NONE };
 static char const* const NAMES[] = {"Blocks", "Hazards", "Portals", "Orbs", "Triggers", "Deco"};
@@ -99,20 +99,27 @@ static CCNode* rounded(CCSize size, ccColor3B color) {
     return box;
 }
 
+// two copies slightly apart make the font look bolder
+static void boldText(CCNode* parent, std::string const& value, CCPoint position, float width) {
+    for (float shift : {-0.3f, 0.3f}) {
+        auto label = CCLabelBMFont::create(value.c_str(), "bigFont.fnt");
+        label->limitLabelWidth(width, 0.65f, 0.1f);
+        label->setPosition({position.x + shift, position.y});
+        parent->addChild(label, 1);
+    }
+}
+
 static CCNode* buttonFace(std::string const& title, CCSize size, ccColor3B color) {
     auto face = CCNode::create();
     face->setContentSize(size);
     face->setAnchorPoint({0.5f, 0.5f});
-    auto edge = rounded(size, DARK);
+    auto edge = rounded(size, EDGE);
     edge->setPosition({size.width / 2, size.height / 2});
     face->addChild(edge);
-    auto top = rounded({size.width - 4, size.height - 5}, color);
-    top->setPosition({size.width / 2, size.height / 2 + 1});
+    auto top = rounded({size.width - 3, size.height - 4}, color);
+    top->setPosition({size.width / 2, size.height / 2 + 0.5f});
     face->addChild(top);
-    auto label = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
-    label->limitLabelWidth(size.width - 8, 0.55f, 0.1f);
-    label->setPosition({size.width / 2, size.height / 2 + 2});
-    face->addChild(label);
+    boldText(face, title, {size.width / 2, size.height / 2 + 2}, size.width - 8);
     return face;
 }
 
@@ -136,7 +143,8 @@ class $modify(AutoLayerUI, EditorUI) {
         CCPoint offset, start;
         GameObject* lastSelected = nullptr;
         bool open = false, dirty = true, moved = false;
-        int view = NONE; // NONE is the main page, otherwise a category list
+        int tab = 0;
+        int view = NONE; // NONE means tabs, otherwise a category list
         int page = 0;
     };
 
@@ -153,7 +161,7 @@ class $modify(AutoLayerUI, EditorUI) {
         m_fields->button = button;
 
         auto panel = CCNode::create();
-        panel->setContentSize({320, 284});
+        panel->setContentSize({320, 250});
         panel->setAnchorPoint({0.5f, 0.5f});
         panel->setPosition({
             Mod::get()->getSavedValue<float>("panel-x", size.width / 2),
@@ -196,17 +204,14 @@ class $modify(AutoLayerUI, EditorUI) {
         m_fields->panel->addChild(back);
     }
 
-    void text(std::string const& value, CCPoint position, float width, char const* font = "bigFont.fnt") {
-        auto label = CCLabelBMFont::create(value.c_str(), font);
-        label->limitLabelWidth(width, 0.55f, 0.1f);
-        label->setPosition(position);
-        m_fields->panel->addChild(label, 1);
+    void text(std::string const& value, CCPoint position, float width) {
+        boldText(m_fields->panel, value, position, width);
     }
 
     template <class Action>
     void press(std::string const& title, CCPoint position, float width, Action action, ccColor3B color = GREY) {
         auto item = CCMenuItemExt::createSpriteExtra(
-            buttonFace(title, {width, 28}, color),
+            buttonFace(title, {width, 30}, color),
             [this, action](auto) {
                 action();
                 m_fields->dirty = true;
@@ -219,13 +224,13 @@ class $modify(AutoLayerUI, EditorUI) {
     template <class Change>
     void stepper(float y, int value, Change change) {
         this->press("-", {118, y}, 32, [change] { change(-1); });
-        this->text(std::to_string(value), {152, y}, 30);
+        this->text(std::to_string(value), {152, y}, 32);
         this->press("+", {186, y}, 32, [change] { change(1); });
     }
 
     void row(float y, std::string const& name) {
-        this->box({160, y}, {306, 29}, ROW);
-        this->text(name, {54, y}, 82);
+        this->box({160, y}, {304, 34}, ROW);
+        this->text(name, {55, y}, 86);
     }
 
     void rebuild() {
@@ -233,55 +238,75 @@ class $modify(AutoLayerUI, EditorUI) {
         f->dirty = false;
         f->panel->removeAllChildren();
 
-        this->box({160, 142}, {320, 284}, EDGE);
-        this->box({160, 142}, {313, 277}, BODY);
-        this->box({160, 266}, {303, 28}, HEADER);
-        this->text(f->view == NONE ? "Auto Layers" : NAMES[f->view], {150, 267}, 200, "goldFont.fnt");
+        this->box({160, 125}, {320, 250}, EDGE);
+        this->box({160, 125}, {314, 244}, BODY);
+        this->box({160, 228}, {304, 32}, HEADER);
+        this->text(f->view == NONE ? "Auto Layers" : NAMES[f->view], {150, 229}, 200);
 
         f->menu = CCMenu::create();
         f->menu->setPosition({0, 0});
         f->panel->addChild(f->menu, 2);
-        this->press("X", {295, 266}, 32, [this] { m_fields->open = false; });
+        this->press("X", {294, 228}, 32, [this] { m_fields->open = false; });
 
-        if (f->view == NONE) this->drawMain();
-        else this->drawList();
-    }
+        if (f->view != NONE) return this->drawList();
 
-    void drawMain() {
-        for (int i = 0; i < NONE; i++) {
-            float y = 234 - i * 30;
-            this->row(y, NAMES[i]);
-            this->stepper(y, num(KEYS[i]), [this, i](int s) {
-                this->setCategory(i, num(KEYS[i]) + s, false);
-            });
-            this->press("Edit", {260, y}, 68, [this, i] {
-                m_fields->view = i;
-                m_fields->page = 0;
-            });
+        char const* tabs[] = {"Basics", "Gameplay", "Tools"};
+        for (int i = 0; i < 3; i++) {
+            this->press(tabs[i], {58.f + i * 102, 192}, 100, [this, i] {
+                m_fields->tab = i;
+            }, f->tab == i ? LIGHT : HEADER);
         }
 
-        this->row(54, "Selected");
+        if (f->tab == 0) {
+            this->categoryRow(150, BLOCKS);
+            this->categoryRow(112, HAZARDS);
+            this->categoryRow(74, DECO);
+        } else if (f->tab == 1) {
+            this->categoryRow(150, PORTALS);
+            this->categoryRow(112, ORBS);
+            this->categoryRow(74, TRIGGERS);
+        } else {
+            this->drawTools();
+        }
+        this->press("Layer Whole Level", {160, 28}, 220, [this] { this->confirmSort(); });
+    }
+
+    void categoryRow(float y, int category) {
+        this->row(y, NAMES[category]);
+        this->stepper(y, num(KEYS[category]), [this, category](int s) {
+            this->setCategory(category, num(KEYS[category]) + s, false);
+        });
+        this->press("Edit", {260, y}, 74, [this, category] {
+            m_fields->view = category;
+            m_fields->page = 0;
+        });
+    }
+
+    void drawTools() {
+        this->row(150, "Selected");
         if (auto object = this->selected()) {
             int id = object->m_objectID;
             auto rules = loadRules();
             int layer = rules.count(id) ? rules[id] : object->m_editorLayer;
-            this->stepper(54, layer, [this, id, layer](int s) { this->setObject(id, layer + s); });
-            this->press("Reset", {260, 54}, 68, [id] {
+            this->stepper(150, layer, [this, id, layer](int s) { this->setObject(id, layer + s); });
+            this->press("Reset", {260, 150}, 74, [id] {
                 auto rules = loadRules();
                 rules.erase(id);
                 saveRules(rules);
             });
         } else {
-            this->text("Tap an object", {200, 54}, 170);
+            this->text("Tap an object", {204, 150}, 170);
         }
 
+        this->row(112, "Auto");
         bool on = flag("auto-place");
-        this->press(on ? "Auto ON" : "Auto OFF", {52, 21}, 86, [on] {
+        this->press(on ? "ON" : "OFF", {152, 112}, 100, [on] {
             Mod::get()->setSettingValue<bool>("auto-place", !on);
         }, on ? GREEN : GREY);
-        this->press("Layer Whole Level", {165, 21}, 132, [this] { this->confirmSort(); });
-        this->press("A-", {253, 21}, 36, [this] { this->resize(-0.1); });
-        this->press("A+", {293, 21}, 36, [this] { this->resize(0.1); });
+
+        this->row(74, "Button");
+        this->press("Smaller", {140, 74}, 90, [this] { this->resize(-0.1); });
+        this->press("Bigger", {240, 74}, 90, [this] { this->resize(0.1); });
     }
 
     void drawList() {
@@ -291,15 +316,15 @@ class $modify(AutoLayerUI, EditorUI) {
             if (categoryOf(object) == view) found[object->m_objectID]++;
         }
         auto rules = loadRules();
-        int pages = std::max(1, (static_cast<int>(found.size()) + 4) / 5);
+        int pages = std::max(1, (static_cast<int>(found.size()) + 3) / 4);
         m_fields->page = std::clamp(m_fields->page, 0, pages - 1);
 
         int index = 0;
         for (auto const& [id, count] : found) {
-            int line = index++ - m_fields->page * 5;
-            if (line < 0 || line >= 5) continue;
-            float y = 234 - line * 30;
-            this->box({160, y}, {306, 29}, ROW);
+            int line = index++ - m_fields->page * 4;
+            if (line < 0 || line >= 4) continue;
+            float y = 192 - line * 34;
+            this->box({160, y}, {304, 32}, ROW);
             if (auto icon = GameObject::createWithKey(id)) {
                 auto size = icon->getContentSize();
                 icon->setScale(24.f / std::max({size.width, size.height, 1.f}));
@@ -310,17 +335,17 @@ class $modify(AutoLayerUI, EditorUI) {
             int layer = rules.count(id) ? rules[id] : num(KEYS[view]);
             this->stepper(y, layer, [this, id, layer](int s) { this->setObject(id, layer + s); });
         }
-        if (found.empty()) this->text("None in this level yet", {160, 174}, 260);
+        if (found.empty()) this->text("None in this level yet", {160, 140}, 260);
 
-        this->press("<", {34, 82}, 44, [this] { m_fields->page--; });
-        this->text(fmt::format("Page {}/{}", m_fields->page + 1, pages), {160, 82}, 130);
-        this->press(">", {286, 82}, 44, [this] { m_fields->page++; });
+        this->press("<", {34, 56}, 44, [this] { m_fields->page--; });
+        this->text(fmt::format("Page {}/{}", m_fields->page + 1, pages), {160, 56}, 130);
+        this->press(">", {286, 56}, 44, [this] { m_fields->page++; });
 
-        this->row(50, "Set all");
-        this->stepper(50, num(KEYS[view]), [this, view](int s) {
+        this->row(21, "Set all");
+        this->stepper(21, num(KEYS[view]), [this, view](int s) {
             this->setCategory(view, num(KEYS[view]) + s, true);
         });
-        this->press("Back", {160, 18}, 140, [this] { m_fields->view = NONE; });
+        this->press("Back", {260, 21}, 74, [this] { m_fields->view = NONE; });
     }
 
     void setObject(int id, int layer) {
