@@ -3,14 +3,15 @@
 #include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/ui/NineSlice.hpp>
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <sstream>
 
 using namespace geode::prelude;
 using Rules = std::map<int, int>;
 
-static ccColor3B const EDGE {18, 18, 20}, BODY {46, 46, 52}, ROW {66, 66, 74},
-    HEADER {30, 30, 34}, GREY {112, 112, 122}, LIGHT {170, 170, 182}, GREEN {80, 165, 60};
+static ccColor3B const EDGE {0, 0, 0}, BODY {28, 28, 34}, ROW {44, 44, 54},
+    HEADER {24, 34, 56}, GREY {42, 68, 112}, LIGHT {138, 98, 30}, GREEN {44, 112, 38};
 
 enum Category { BLOCKS, HAZARDS, PORTALS, ORBS, TRIGGERS, DECO, NONE };
 static char const* const NAMES[] = {"Blocks", "Hazards", "Portals", "Orbs", "Triggers", "Deco"};
@@ -99,27 +100,42 @@ static CCNode* rounded(CCSize size, ccColor3B color) {
     return box;
 }
 
-// two copies slightly apart make the font look bolder
+// gold GD font for words, big GD font for numbers and symbols
 static void boldText(CCNode* parent, std::string const& value, CCPoint position, float width) {
-    for (float shift : {-0.3f, 0.3f}) {
-        auto label = CCLabelBMFont::create(value.c_str(), "bigFont.fnt");
-        label->limitLabelWidth(width, 0.65f, 0.1f);
-        label->setPosition({position.x + shift, position.y});
-        parent->addChild(label, 1);
-    }
+    bool words = std::any_of(value.begin(), value.end(), [](unsigned char c) {
+        return std::isalpha(c);
+    });
+    auto label = CCLabelBMFont::create(value.c_str(), words ? "goldFont.fnt" : "bigFont.fnt");
+    label->limitLabelWidth(width, words ? 0.75f : 0.65f, 0.1f);
+    label->setPosition(position);
+    parent->addChild(label, 1);
 }
 
 static CCNode* buttonFace(std::string const& title, CCSize size, ccColor3B color) {
     auto face = CCNode::create();
     face->setContentSize(size);
     face->setAnchorPoint({0.5f, 0.5f});
+    CCPoint center {size.width / 2, size.height / 2};
+
     auto edge = rounded(size, EDGE);
-    edge->setPosition({size.width / 2, size.height / 2});
+    edge->setPosition(center);
     face->addChild(edge);
-    auto top = rounded({size.width - 3, size.height - 4}, color);
-    top->setPosition({size.width / 2, size.height / 2 + 0.5f});
+
+    auto base = rounded({size.width - 4, size.height - 4}, color);
+    base->setPosition(center);
+    face->addChild(base);
+
+    // lighter top half, like GD's glossy buttons
+    ccColor3B shine {
+        static_cast<GLubyte>(std::min(color.r + 30, 255)),
+        static_cast<GLubyte>(std::min(color.g + 30, 255)),
+        static_cast<GLubyte>(std::min(color.b + 30, 255))
+    };
+    auto top = rounded({size.width - 8, size.height / 2 - 3}, shine);
+    top->setPosition({center.x, center.y + size.height / 4 - 1});
     face->addChild(top);
-    boldText(face, title, {size.width / 2, size.height / 2 + 2}, size.width - 8);
+
+    boldText(face, title, {center.x, center.y + 1}, size.width - 9);
     return face;
 }
 
@@ -268,7 +284,7 @@ class $modify(AutoLayerUI, EditorUI) {
         } else {
             this->drawTools();
         }
-        this->press("Layer Whole Level", {160, 28}, 220, [this] { this->confirmSort(); });
+        this->press("Layer Whole Level", {160, 28}, 220, [this] { this->confirmSort(); }, GREEN);
     }
 
     void categoryRow(float y, int category) {
