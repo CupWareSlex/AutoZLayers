@@ -9,6 +9,9 @@
 using namespace geode::prelude;
 using Rules = std::map<int, int>;
 
+static ccColor3B const EDGE {205, 95, 15}, BODY {255, 160, 55}, ROW {255, 190, 105},
+    BUTTON {235, 110, 20}, GREEN {90, 185, 60}, GREY {175, 125, 90};
+
 static int num(char const* key) {
     return static_cast<int>(Mod::get()->getSettingValue<int64_t>(key));
 }
@@ -37,9 +40,35 @@ static bool isDeco(GameObject* object) {
     return object->m_objectType == GameObjectType::Decoration
         && !typeinfo_cast<EffectGameObject*>(object);
 }
+static bool isPortal(GameObject* object) {
+    switch (object->m_objectID) { // speed portals
+        case 200: case 201: case 202: case 203: case 1334: return true;
+    }
+    switch (object->m_objectType) {
+        case GameObjectType::InverseGravityPortal: case GameObjectType::NormalGravityPortal:
+        case GameObjectType::GravityTogglePortal: case GameObjectType::ShipPortal:
+        case GameObjectType::CubePortal: case GameObjectType::BallPortal:
+        case GameObjectType::UfoPortal: case GameObjectType::WavePortal:
+        case GameObjectType::RobotPortal: case GameObjectType::SpiderPortal:
+        case GameObjectType::SwingPortal: case GameObjectType::DualPortal:
+        case GameObjectType::SoloPortal: case GameObjectType::TeleportPortal:
+        case GameObjectType::InverseMirrorPortal: case GameObjectType::NormalMirrorPortal:
+        case GameObjectType::RegularSizePortal: case GameObjectType::MiniSizePortal:
+        case GameObjectType::YellowJumpRing: case GameObjectType::PinkJumpRing:
+        case GameObjectType::RedJumpRing: case GameObjectType::GravityRing:
+        case GameObjectType::GreenRing: case GameObjectType::DropRing:
+        case GameObjectType::CustomRing: case GameObjectType::DashRing:
+        case GameObjectType::GravityDashRing: case GameObjectType::SpiderOrb:
+        case GameObjectType::TeleportOrb:
+            return true;
+        default:
+            return false;
+    }
+}
 static int layerFor(GameObject* object, Rules const& rules) {
     auto found = rules.find(object->m_objectID);
     if (found != rules.end()) return found->second;
+    if (isPortal(object)) return num("portal-layer");
 
     switch (object->m_objectType) {
         case GameObjectType::Solid:
@@ -51,6 +80,15 @@ static int layerFor(GameObject* object, Rules const& rules) {
         default:
             return flag("sort-deco") && isDeco(object) ? num("deco-layer") : -1;
     }
+}
+
+// a rounded box; drawn double size then halved so the corners stay neat
+static CCNode* rounded(CCSize size, ccColor3B color) {
+    auto box = NineSlice::create("square02b_001.png");
+    box->setContentSize(size * 2);
+    box->setScale(0.5f);
+    box->setColor(color);
+    return box;
 }
 
 class $modify(LevelEditorLayer) {
@@ -72,7 +110,8 @@ class $modify(AutoLayerUI, EditorUI) {
         CCNode* dragging = nullptr;
         CCPoint offset, start;
         GameObject* lastSelected = nullptr;
-        bool open = false, list = false, dirty = true, moved = false;
+        bool open = false, dirty = true, moved = false;
+        int view = 0; // 0 main, 1 deco, 2 portals and orbs
         int page = 0;
     };
 
@@ -80,7 +119,19 @@ class $modify(AutoLayerUI, EditorUI) {
         if (!EditorUI::init(editor)) return false;
         auto size = CCDirector::get()->getWinSize();
 
-        auto button = ButtonSprite::create("Layers");
+        auto button = CCNode::create();
+        button->setContentSize({74, 30});
+        button->setAnchorPoint({0.5f, 0.5f});
+        auto edge = rounded({74, 30}, EDGE);
+        edge->setPosition({37, 15});
+        button->addChild(edge);
+        auto face = rounded({69, 25}, BODY);
+        face->setPosition({37, 15});
+        button->addChild(face);
+        auto title = CCLabelBMFont::create("Layers", "bigFont.fnt");
+        title->setScale(0.45f);
+        title->setPosition({37, 16});
+        button->addChild(title);
         button->setPosition({
             size.width * num("button-x") / 100.f,
             size.height * num("button-y") / 100.f
@@ -89,12 +140,13 @@ class $modify(AutoLayerUI, EditorUI) {
         m_fields->button = button;
 
         auto panel = CCNode::create();
-        panel->setContentSize({240, 230});
+        panel->setContentSize({250, 260});
         panel->setAnchorPoint({0.5f, 0.5f});
         panel->setPosition({
             Mod::get()->getSavedValue<float>("panel-x", size.width / 2),
             Mod::get()->getSavedValue<float>("panel-y", size.height / 2)
         });
+        panel->setVisible(false);
         this->addChild(panel, 101);
         m_fields->panel = panel;
 
@@ -106,7 +158,7 @@ class $modify(AutoLayerUI, EditorUI) {
         auto f = m_fields.self();
         bool show = flag("enabled") && m_editorLayer->m_playbackMode == PlaybackMode::Not;
         f->button->setVisible(show);
-        f->button->setScale(Mod::get()->getSettingValue<double>("button-size"));
+        f->button->setScale(Mod::get()->getSettingValue<double>("button-size") * 1.6);
         f->panel->setVisible(show && f->open);
 
         auto current = this->selected();
@@ -125,30 +177,34 @@ class $modify(AutoLayerUI, EditorUI) {
         return nullptr;
     }
 
-    // drawing helpers
-    void box(CCPoint position, CCSize size, ccColor3B color, int opacity) {
-        auto back = NineSlice::create("square02_001.png");
-        back->setContentSize(size);
+    void box(CCPoint position, CCSize size, ccColor3B color) {
+        auto back = rounded(size, color);
         back->setPosition(position);
-        back->setColor(color);
-        back->setOpacity(opacity);
-        m_fields->panel->addChild(back, -1);
+        m_fields->panel->addChild(back);
     }
 
     void text(std::string const& value, CCPoint position, float width, char const* font = "bigFont.fnt") {
         auto label = CCLabelBMFont::create(value.c_str(), font);
         label->limitLabelWidth(width, 0.45f, 0.1f);
         label->setPosition(position);
-        m_fields->panel->addChild(label);
+        m_fields->panel->addChild(label, 1);
     }
 
     template <class Action>
-    void press(char const* title, CCPoint position, Action action, char const* texture = "GJ_button_01.png") {
-        auto sprite = ButtonSprite::create(title, "bigFont.fnt", texture, 0.8f);
-        sprite->setScale(0.5f);
-        auto item = CCMenuItemExt::createSpriteExtra(sprite, [this, action](auto) {
+    void press(std::string const& title, CCPoint position, float width, Action action, ccColor3B color = BUTTON) {
+        auto face = CCNode::create();
+        face->setContentSize({width, 22});
+        auto back = rounded({width, 22}, color);
+        back->setPosition({width / 2, 11});
+        face->addChild(back);
+        auto label = CCLabelBMFont::create(title.c_str(), "bigFont.fnt");
+        label->limitLabelWidth(width - 8, 0.4f, 0.1f);
+        label->setPosition({width / 2, 12});
+        face->addChild(label);
+
+        auto item = CCMenuItemExt::createSpriteExtra(face, [this, action](auto) {
             action();
-            m_fields->dirty = true; // redraw on the next frame
+            m_fields->dirty = true;
         });
         item->setPosition(position);
         m_fields->menu->addChild(item);
@@ -156,76 +212,89 @@ class $modify(AutoLayerUI, EditorUI) {
 
     template <class Change>
     void stepper(float y, int value, Change change) {
-        this->press("-", {108, y}, [change] { change(-1); });
-        this->text(value < 0 ? "-" : std::to_string(value), {136, y}, 30);
-        this->press("+", {164, y}, [change] { change(1); });
+        this->press("-", {112, y}, 22, [change] { change(-1); });
+        this->text(std::to_string(value), {140, y}, 28);
+        this->press("+", {168, y}, 22, [change] { change(1); });
     }
 
     void rebuild() {
         auto f = m_fields.self();
         f->dirty = false;
         f->panel->removeAllChildren();
+
+        this->box({125, 130}, {250, 260}, EDGE);
+        this->box({125, 130}, {243, 253}, BODY);
+        this->box({125, 240}, {233, 28}, BUTTON);
+        char const* titles[3] = {"Auto Layers", "Deco", "Portals & Orbs"};
+        this->text(titles[f->view], {118, 241}, 160, "goldFont.fnt");
+
         f->menu = CCMenu::create();
         f->menu->setPosition({0, 0});
         f->panel->addChild(f->menu, 2);
+        this->press("X", {227, 240}, 22, [this] { m_fields->open = false; }, {220, 70, 40});
 
-        this->box({120, 115}, {240, 230}, {25, 30, 60}, 235);
-        this->box({120, 213}, {230, 26}, {70, 110, 220}, 255);
-        this->text(f->list ? "Deco Objects" : "Auto Layers", {120, 213}, 160, "goldFont.fnt");
-        this->press("X", {220, 213}, [this] { m_fields->open = false; }, "GJ_button_06.png");
+        if (f->view == 0) this->drawMain();
+        else this->drawList();
+    }
 
-        if (f->list) this->drawList();
-        else this->drawMain();
+    void row(float y, std::string const& name) {
+        this->box({125, y}, {233, 27}, ROW);
+        this->text(name, {54, y}, 78);
+    }
+
+    void openList(int view) {
+        m_fields->view = view;
+        m_fields->page = 0;
     }
 
     void drawMain() {
-        char const* names[4] = {"Blocks", "Hazards", "Deco", "Selected"};
-        for (int i = 0; i < 4; i++) {
-            float y = 182 - i * 30;
-            this->box({120, y}, {224, 26}, {0, 0, 0}, 90);
-            this->text(names[i], {48, y}, 70);
-        }
+        this->row(208, "Blocks");
+        this->row(178, "Hazards");
+        this->row(148, "Portals/Orbs");
+        this->row(118, "Deco");
+        this->row(88, "Selected");
 
-        this->stepper(182, num("block-layer"), [](int s) { setNum("block-layer", num("block-layer") + s); });
-        this->stepper(152, num("hazard-layer"), [](int s) { setNum("hazard-layer", num("hazard-layer") + s); });
-        this->stepper(122, num("deco-layer"), [this](int s) { this->setAllDeco(num("deco-layer") + s); });
-        this->press("Objects", {205, 122}, [this] {
-            m_fields->list = true;
-            m_fields->page = 0;
-        });
+        this->stepper(208, num("block-layer"), [](int s) { setNum("block-layer", num("block-layer") + s); });
+        this->stepper(178, num("hazard-layer"), [](int s) { setNum("hazard-layer", num("hazard-layer") + s); });
+        this->stepper(148, num("portal-layer"), [this](int s) { this->setAll(2, num("portal-layer") + s); });
+        this->stepper(118, num("deco-layer"), [this](int s) { this->setAll(1, num("deco-layer") + s); });
+        this->press("Edit", {212, 148}, 46, [this] { this->openList(2); });
+        this->press("Edit", {212, 118}, 46, [this] { this->openList(1); });
 
         if (auto object = this->selected()) {
             int id = object->m_objectID;
             auto rules = loadRules();
             int layer = rules.count(id) ? rules[id] : object->m_editorLayer;
-            this->stepper(92, layer, [this, id, layer](int s) { this->setObject(id, layer + s); });
-            this->press("Reset", {205, 92}, [id] {
+            this->stepper(88, layer, [this, id, layer](int s) { this->setObject(id, layer + s); });
+            this->press("Reset", {212, 88}, 46, [id] {
                 auto rules = loadRules();
                 rules.erase(id);
                 saveRules(rules);
-            }, "GJ_button_04.png");
+            }, GREY);
         } else {
-            this->text("Tap an object", {155, 92}, 110);
+            this->text("Tap an object", {160, 88}, 120);
         }
 
         bool on = flag("auto-place");
-        this->press(on ? "Auto Place: ON" : "Auto Place: OFF", {68, 58}, [on] {
+        this->press(on ? "Auto: ON" : "Auto: OFF", {66, 54}, 108, [on] {
             Mod::get()->setSettingValue<bool>("auto-place", !on);
-        }, on ? "GJ_button_01.png" : "GJ_button_06.png");
-        this->press("Sort Level", {178, 58}, [this] { this->confirmSort(); }, "GJ_button_02.png");
+        }, on ? GREEN : GREY);
+        this->press("Sort Level", {184, 54}, 108, [this] { this->confirmSort(); });
 
-        this->text("Button size", {48, 22}, 70);
-        this->press("-", {108, 22}, [this] { this->resize(-0.1); });
-        this->press("+", {136, 22}, [this] { this->resize(0.1); });
-        this->press("Hide Mod", {196, 22}, [] {
+        this->text("Button size", {52, 22}, 78);
+        this->press("-", {112, 22}, 22, [this] { this->resize(-0.1); });
+        this->press("+", {140, 22}, 22, [this] { this->resize(0.1); });
+        this->press("Hide Mod", {200, 22}, 76, [] {
             Mod::get()->setSettingValue<bool>("enabled", false);
-        }, "GJ_button_06.png");
+        }, GREY);
     }
 
     void drawList() {
-        std::map<int, int> found; // object ID, how many
+        int view = m_fields->view;
+        char const* key = view == 1 ? "deco-layer" : "portal-layer";
+        std::map<int, int> found;
         for (auto object : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
-            if (isDeco(object)) found[object->m_objectID]++;
+            if (view == 1 ? isDeco(object) : isPortal(object)) found[object->m_objectID]++;
         }
         auto rules = loadRules();
         int pages = std::max(1, (static_cast<int>(found.size()) + 3) / 4);
@@ -233,35 +302,31 @@ class $modify(AutoLayerUI, EditorUI) {
 
         int index = 0;
         for (auto const& [id, count] : found) {
-            int row = index++ - m_fields->page * 4;
-            if (row < 0 || row >= 4) continue;
-            float y = 182 - row * 30;
-            this->box({120, y}, {224, 26}, {0, 0, 0}, 90);
-
+            int line = index++ - m_fields->page * 4;
+            if (line < 0 || line >= 4) continue;
+            float y = 208 - line * 30;
+            this->box({125, y}, {233, 27}, ROW);
             if (auto icon = GameObject::createWithKey(id)) {
                 auto size = icon->getContentSize();
-                icon->setScale(20.f / std::max({size.width, size.height, 1.f}));
-                icon->setPosition({24, y});
-                m_fields->panel->addChild(icon);
+                icon->setScale(22.f / std::max({size.width, size.height, 1.f}));
+                icon->setPosition({28, y});
+                m_fields->panel->addChild(icon, 1);
             }
-            this->text(fmt::format("x{}", count), {62, y}, 40);
-
-            int layer = rules.count(id) ? rules[id] : num("deco-layer");
+            this->text(fmt::format("x{}", count), {70, y}, 40);
+            int layer = rules.count(id) ? rules[id] : num(key);
             this->stepper(y, layer, [this, id, layer](int s) { this->setObject(id, layer + s); });
         }
-        if (found.empty()) this->text("No deco in this level yet", {120, 137}, 200);
+        if (found.empty()) this->text("None in this level yet", {125, 163}, 200);
 
-        this->press("<", {24, 62}, [this] { m_fields->page--; });
-        this->text(fmt::format("Page {}/{}", m_fields->page + 1, pages), {120, 62}, 90);
-        this->press(">", {216, 62}, [this] { m_fields->page++; });
+        this->press("<", {28, 86}, 34, [this] { m_fields->page--; });
+        this->text(fmt::format("Page {}/{}", m_fields->page + 1, pages), {125, 86}, 100);
+        this->press(">", {222, 86}, 34, [this] { m_fields->page++; });
 
-        this->box({120, 30}, {224, 28}, {70, 110, 220}, 140);
-        this->text("Set all", {48, 30}, 70);
-        this->stepper(30, num("deco-layer"), [this](int s) { this->setAllDeco(num("deco-layer") + s); });
-        this->press("Back", {205, 30}, [this] { m_fields->list = false; }, "GJ_button_04.png");
+        this->row(52, "Set all");
+        this->stepper(52, num(key), [this, view, key](int s) { this->setAll(view, num(key) + s); });
+        this->press("Back", {125, 20}, 120, [this] { m_fields->view = 0; });
     }
 
-    // actions
     void setObject(int id, int layer) {
         layer = std::clamp(layer, 0, 999);
         auto rules = loadRules();
@@ -272,13 +337,14 @@ class $modify(AutoLayerUI, EditorUI) {
         }
     }
 
-    void setAllDeco(int layer) {
+    // view 1 = all deco, view 2 = all portals and orbs
+    void setAll(int view, int layer) {
         layer = std::clamp(layer, 0, 999);
-        setNum("deco-layer", layer);
-        Mod::get()->setSettingValue<bool>("sort-deco", true);
+        setNum(view == 1 ? "deco-layer" : "portal-layer", layer);
+        if (view == 1) Mod::get()->setSettingValue<bool>("sort-deco", true);
         auto rules = loadRules();
         for (auto object : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
-            if (!isDeco(object)) continue;
+            if (!(view == 1 ? isDeco(object) : isPortal(object))) continue;
             rules.erase(object->m_objectID);
             object->m_editorLayer = layer;
         }
@@ -303,7 +369,6 @@ class $modify(AutoLayerUI, EditorUI) {
             });
     }
 
-    // dragging
     bool ccTouchBegan(CCTouch* touch, CCEvent* event) {
         auto f = m_fields.self();
         auto point = this->convertToNodeSpace(touch->getLocation());
@@ -338,17 +403,20 @@ class $modify(AutoLayerUI, EditorUI) {
         if (!f->dragging) return EditorUI::ccTouchEnded(touch, event);
         auto position = f->dragging->getPosition();
         auto size = CCDirector::get()->getWinSize();
-        if (f->dragging == f->button) {
-            if (f->moved) {
-                setNum("button-x", position.x / size.width * 100);
-                setNum("button-y", position.y / size.height * 100);
-            } else {
-                f->open = !f->open;
-                f->dirty = true;
-            }
-        } else {
+        if (f->dragging == f->panel) {
             Mod::get()->setSavedValue<float>("panel-x", position.x);
             Mod::get()->setSavedValue<float>("panel-y", position.y);
+        } else if (f->moved) {
+            setNum("button-x", position.x / size.width * 100);
+            setNum("button-y", position.y / size.height * 100);
+        } else {
+            f->open = !f->open;
+            f->dirty = true;
+            if (f->open) { // pop-open animation
+                f->panel->stopAllActions();
+                f->panel->setScale(0.7f);
+                f->panel->runAction(CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.f)));
+            }
         }
         f->dragging = nullptr;
     }
