@@ -1,15 +1,19 @@
-
 {
     "geode": "6.1.0",
     "gd": { "win": "2.2091", "android": "2.2091" },
     "id": "daviegunz21.auto-layers",
     "name": "Auto Layers",
-    "version": "v1.0.0",
+    "version": "v1.1.0",
     "developer": "daviegunz21",
-    "description": "One button to sort blocks and hazards into editor layers.",
-    "dependencies": { "geode.node-ids": ">=v1.23.3" },
+    "description": "One button to sort objects into editor layers.",
     "settings": {
         "block-layer": { "type": "int", "name": "Block Layer", "default": 1, "min": 0, "max": 999 },
-        "hazard-layer": { "type": "int", "name": "Hazard Layer", "default": 2, "min": 0, "max": 999 }
+        "hazard-layer": { "type": "int", "name": "Hazard Layer", "default": 2, "min": 0, "max": 999 },
+        "sort-deco": { "type": "bool", "name": "Sort Decoration", "default": false },
+        "deco-layer": { "type": "int", "name": "Main Deco Layer", "default": 3, "min": 0, "max": 999 },
+        "custom-layers": { "type": "string", "name": "Custom Layers (ID:layer)", "default": "", "filter": "0123456789:, " },
+        "button-size": { "type": "float", "name": "Button Size", "default": 0.5, "min": 0.2, "max": 1.5 },
+        "button-x": { "type": "int", "name": "Button X (%)", "default": 25, "min": 0, "max": 100 },
+        "button-y": { "type": "int", "name": "Button Y (%)", "default": 78, "min": 0, "max": 100 }
     }
 }
