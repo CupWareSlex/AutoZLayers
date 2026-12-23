@@ -1,17 +1,15 @@
+
 {
-	"geode": "$GEODE_VERSION",
-	"gd": {
-		"win": "2.2081",
-		"android": "2.2081",
-		"mac": "2.2081",
-		"ios": "2.2081"
-	},
-	"id": "$MOD_ID",
-	"name": "$MOD_NAME",
-	"version": "$MOD_VERSION",
-	"developer": "$MOD_DEVELOPER",
-	"description": "$MOD_DESCRIPTION",
-	"dependencies": {
-		"geode.node-ids": ">=v1.23.3"
-	}
+    "geode": "6.1.0",
+    "gd": { "win": "2.2091", "android": "2.2091" },
+    "id": "daviegunz21.auto-layers",
+    "name": "Auto Layers",
+    "version": "v1.0.0",
+    "developer": "daviegunz21",
+    "description": "One button to sort blocks and hazards into editor layers.",
+    "dependencies": { "geode.node-ids": ">=v1.23.3" },
+    "settings": {
+        "block-layer": { "type": "int", "name": "Block Layer", "default": 1, "min": 0, "max": 999 },
+        "hazard-layer": { "type": "int", "name": "Hazard Layer", "default": 2, "min": 0, "max": 999 }
+    }
 }
