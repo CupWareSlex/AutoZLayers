@@ -3,7 +3,7 @@
     "gd": { "win": "2.2091", "android": "2.2091" },
     "id": "daviegunz21.auto-layers",
     "name": "Auto Layers",
-    "version": "v1.2.0",
+    "version": "v1.4.0",
     "developer": "daviegunz21",
     "description": "Sort objects into editor layers, by button or as you place them.",
     "settings": {
@@ -11,6 +11,7 @@
         "auto-place": { "type": "bool", "name": "Auto Assign On Place", "default": false },
         "block-layer": { "type": "int", "name": "Block Layer", "default": 1, "min": 0, "max": 999 },
         "hazard-layer": { "type": "int", "name": "Hazard Layer", "default": 2, "min": 0, "max": 999 },
+        "portal-layer": { "type": "int", "name": "Portal and Orb Layer", "default": 4, "min": 0, "max": 999 },
         "sort-deco": { "type": "bool", "name": "Sort Decoration", "default": false },
         "deco-layer": { "type": "int", "name": "Main Deco Layer", "default": 3, "min": 0, "max": 999 },
         "custom-layers": { "type": "string", "name": "Custom Layers (ID:layer)", "default": "", "filter": "0123456789:, " },
