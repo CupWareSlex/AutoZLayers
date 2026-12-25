@@ -1,453 +1,358 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
-#include <Geode/modify/LevelEditorLayer.hpp>
-#include <Geode/ui/NineSlice.hpp>
+#include <Geode/ui/TextInput.hpp>
 #include <algorithm>
-#include <map>
-#include <sstream>
+#include <cmath>
+#include <set>
+#include <unordered_map>
 
 using namespace geode::prelude;
-using Rules = std::map<int, int>;
 
-// GD's own button textures
-static char const* const GREEN = "GJ_button_01.png";
-static char const* const BLUE = "GJ_button_02.png";
-static char const* const GREY = "GJ_button_04.png";
-static char const* const RED = "GJ_button_06.png";
+// Groups used to remember what the mod did, so Undo works after a restart
+constexpr int TAG_ADDED = 9999;   // deco we placed
+constexpr int TAG_HIDDEN = 9998;  // blocks we hid
+constexpr int TAG_PAINTED = 9997; // spikes/slopes we painted white
 
-enum Category { BLOCKS, HAZARDS, PORTALS, ORBS, TRIGGERS, DECO, NONE };
-static char const* const NAMES[] = {"Blocks", "Hazards", "Portals", "Orbs", "Triggers", "Deco"};
-static char const* const KEYS[] = {
-    "block-layer", "hazard-layer", "all-portal-layer", "orb-layer", "trigger-layer", "deco-layer"
-};
+// Object IDs (change here to restyle)
+constexpr int ID_SQUARE = 211;  // solid square
+constexpr int ID_LINE = 468;    // 30x2 line
+constexpr int ID_INNER = 69;    // outline square
+constexpr int ID_STAR = 54;     // star
+constexpr int COLOR_BLACK = 1010;
+constexpr int COLOR_WHITE = 1011;
 
-static int num(char const* key) {
-    return static_cast<int>(Mod::get()->getSettingValue<int64_t>(key));
-}
-static bool flag(char const* key) {
-    return Mod::get()->getSettingValue<bool>(key);
-}
-static void setNum(char const* key, int value) {
-    Mod::get()->setSettingValue<int64_t>(key, std::clamp(value, 0, 999));
-}
-static Rules loadRules() {
-    Rules rules;
-    std::stringstream list(Mod::get()->getSettingValue<std::string>("custom-layers"));
-    std::string rule;
-    while (std::getline(list, rule, ',')) {
-        int id, layer;
-        if (std::sscanf(rule.c_str(), " %d : %d", &id, &layer) == 2) rules[id] = layer;
-    }
-    return rules;
-}
-static void saveRules(Rules const& rules) {
-    std::string text;
-    for (auto const& [id, layer] : rules) text += fmt::format("{}:{},", id, layer);
-    Mod::get()->setSettingValue<std::string>("custom-layers", text);
+static bool opt(char const* key, bool def) {
+    return Mod::get()->getSavedValue<bool>(key, def);
 }
 
-static Category categoryOf(GameObject* object) {
-    switch (object->m_objectID) { // speed portals and teleport exit
-        case 200: case 201: case 202: case 203: case 1334: case 749: return PORTALS;
-    }
-    switch (object->m_objectType) {
-        case GameObjectType::InverseGravityPortal: case GameObjectType::NormalGravityPortal:
-        case GameObjectType::GravityTogglePortal: case GameObjectType::ShipPortal:
-        case GameObjectType::CubePortal: case GameObjectType::BallPortal:
-        case GameObjectType::UfoPortal: case GameObjectType::WavePortal:
-        case GameObjectType::RobotPortal: case GameObjectType::SpiderPortal:
-        case GameObjectType::SwingPortal: case GameObjectType::DualPortal:
-        case GameObjectType::SoloPortal: case GameObjectType::TeleportPortal:
-        case GameObjectType::InverseMirrorPortal: case GameObjectType::NormalMirrorPortal:
-        case GameObjectType::RegularSizePortal: case GameObjectType::MiniSizePortal:
-            return PORTALS;
-        case GameObjectType::YellowJumpRing: case GameObjectType::PinkJumpRing:
-        case GameObjectType::RedJumpRing: case GameObjectType::GravityRing:
-        case GameObjectType::GreenRing: case GameObjectType::DropRing:
-        case GameObjectType::CustomRing: case GameObjectType::DashRing:
-        case GameObjectType::GravityDashRing: case GameObjectType::SpiderOrb:
-        case GameObjectType::TeleportOrb:
-            return ORBS;
-        default:
-            break;
-    }
-    if (object->m_isTrigger) return TRIGGERS;
-
-    switch (object->m_objectType) {
-        case GameObjectType::Solid: case GameObjectType::Slope:
-            return BLOCKS;
-        case GameObjectType::Hazard: case GameObjectType::AnimatedHazard:
-            return HAZARDS;
-        case GameObjectType::Decoration:
-            return DECO;
-        default:
-            return NONE;
-    }
+static bool hasGroup(GameObject* o, int id) {
+    if (!o->m_groups) return false;
+    for (int i = 0; i < o->m_groupCount; i++)
+        if (o->m_groups->at(i) == id) return true;
+    return false;
 }
 
-// returns -1 if the object should be left alone
-static int layerFor(GameObject* object, Rules const& rules) {
-    auto found = rules.find(object->m_objectID);
-    if (found != rules.end()) return found->second;
-    auto category = categoryOf(object);
-    return category == NONE ? -1 : num(KEYS[category]);
-}
-
-static NineSlice* frame(char const* texture, CCSize size, float scale) {
-    auto box = NineSlice::create(texture);
-    box->setContentSize(size / scale);
-    box->setScale(scale);
-    return box;
-}
-
-static void label(CCNode* parent, std::string const& value, CCPoint position, float width) {
-    auto text = CCLabelBMFont::create(value.c_str(), "bigFont.fnt");
-    text->limitLabelWidth(width, 0.55f, 0.1f);
-    text->setPosition(position);
-    parent->addChild(text, 1);
-}
-
-static CCNode* buttonFace(std::string const& title, CCSize size, char const* texture) {
-    auto face = CCNode::create();
-    face->setContentSize(size);
-    face->setAnchorPoint({0.5f, 0.5f});
-    auto back = frame(texture, size, 0.7f);
-    back->setPosition({size.width / 2, size.height / 2});
-    face->addChild(back);
-    label(face, title, {size.width / 2, size.height / 2 + 2}, size.width - 10);
-    return face;
-}
-
-class $modify(LevelEditorLayer) {
-    GameObject* createObject(int id, CCPoint position, bool noUndo) {
-        auto object = LevelEditorLayer::createObject(id, position, noUndo);
-        if (object && flag("enabled") && flag("auto-place")) {
-            int target = layerFor(object, loadRules());
-            if (target >= 0) object->m_editorLayer = target;
+static std::set<int> skipIDs() {
+    std::set<int> out;
+    int n = 0;
+    bool digit = false;
+    auto text = Mod::get()->getSavedValue<std::string>("skip-ids", "94") + ",";
+    for (char c : text) {
+        if (c >= '0' && c <= '9') {
+            n = std::min(n * 10 + (c - '0'), 100000);
+            digit = true;
+        } else {
+            if (digit) out.insert(n);
+            n = 0;
+            digit = false;
         }
-        return object;
     }
-};
+    return out;
+}
 
-class $modify(AutoLayerUI, EditorUI) {
-    struct Fields {
-        CCNode* button = nullptr;
-        CCNode* panel = nullptr;
-        CCMenu* menu = nullptr;
-        CCNode* dragging = nullptr;
-        CCPoint offset, start;
-        GameObject* lastSelected = nullptr;
-        bool open = false, dirty = true, moved = false;
-        int tab = 0;
-        int view = NONE; // NONE means tabs, otherwise a category list
-        int page = 0;
+static long long cellKey(int x, int y) {
+    return (static_cast<long long>(x) << 32) ^ static_cast<unsigned int>(y);
+}
+static int cellOf(float v) { return static_cast<int>(std::floor(v / 30.f)); }
+
+static std::vector<GameObject*> allObjects(LevelEditorLayer* lel) {
+    std::vector<GameObject*> out;
+    for (auto o : CCArrayExt<GameObject*>(lel->m_objects)) out.push_back(o);
+    return out;
+}
+
+static void alert(char const* title, std::string const& text) {
+    FLAlertLayer::create(title, text, "OK")->show();
+}
+
+static bool place(LevelEditorLayer* lel, int id, CCPoint pos, float sx, float sy,
+                  float rot, ZLayer layer, int order, int& count) {
+    auto o = lel->createObject(id, pos, true);
+    if (!o) return false;
+    o->updateCustomScaleX(sx);
+    o->updateCustomScaleY(sy);
+    o->setRotation(rot);
+    if (o->m_baseColor) o->m_baseColor->m_colorID = COLOR_WHITE;
+    if (o->m_detailColor) o->m_detailColor->m_colorID = COLOR_WHITE;
+    o->m_zLayer = layer;
+    o->m_zOrder = order;
+    lel->addToGroup(o, TAG_ADDED, false);
+    count++;
+    return true;
+}
+
+static void decorate(EditorUI* ui) {
+    auto lel = ui->m_editorLayer;
+    auto skip = skipIDs();
+    auto objects = allObjects(lel);
+
+    std::set<GameObject*> selected;
+    if (opt("selection", false)) {
+        if (auto arr = ui->getSelectedObjects())
+            for (auto o : CCArrayExt<GameObject*>(arr)) selected.insert(o);
+        if (selected.empty()) return alert("Auto Deco", "Nothing is selected.");
+    }
+
+    // Every block (for outlines) and everything that counts as "on a block"
+    std::set<long long> solidCells;
+    std::unordered_map<long long, std::vector<CCRect>> covers;
+    for (auto o : objects) {
+        if (hasGroup(o, TAG_ADDED)) continue;
+        auto pos = o->getPosition();
+        if (o->m_objectType == GameObjectType::Solid)
+            solidCells.insert(cellKey(cellOf(pos.x), cellOf(pos.y)));
+
+        bool black = skip.count(o->m_objectID) ||
+            (o->m_baseColor && o->m_baseColor->m_colorID == COLOR_BLACK);
+        bool deco = opt("skip-decorated", true) &&
+            o->m_objectType == GameObjectType::Decoration;
+        if (!black && !deco) continue;
+
+        CCRect r = o->getObjectRect();
+        int x1 = cellOf(r.getMinX()), x2 = std::min(cellOf(r.getMaxX()), x1 + 100);
+        int y1 = cellOf(r.getMinY()), y2 = std::min(cellOf(r.getMaxY()), y1 + 100);
+        for (int x = x1; x <= x2; x++)
+            for (int y = y1; y <= y2; y++) covers[cellKey(x, y)].push_back(r);
+    }
+
+    auto covered = [&](GameObject* o) {
+        CCRect r = o->getObjectRect();
+        // shrink so objects that only touch an edge don't count
+        CCRect in(r.origin.x + 2, r.origin.y + 2,
+                  std::max(r.size.width - 4, 1.f), std::max(r.size.height - 4, 1.f));
+        for (int x = cellOf(in.getMinX()); x <= cellOf(in.getMaxX()); x++)
+            for (int y = cellOf(in.getMinY()); y <= cellOf(in.getMaxY()); y++) {
+                auto it = covers.find(cellKey(x, y));
+                if (it == covers.end()) continue;
+                for (auto const& c : it->second)
+                    if (c.intersectsRect(in)) return true;
+            }
+        return false;
     };
 
-    bool init(LevelEditorLayer* editor) {
-        if (!EditorUI::init(editor)) return false;
-        auto size = CCDirector::get()->getWinSize();
+    int added = 0, painted = 0;
+    for (auto o : objects) {
+        if (!selected.empty() && !selected.count(o)) continue;
+        if (hasGroup(o, TAG_ADDED) || hasGroup(o, TAG_HIDDEN) ||
+            hasGroup(o, TAG_PAINTED)) continue;
+        if (o->m_isHide || skip.count(o->m_objectID) || o->m_groupCount >= 10) continue;
+        if (o->m_baseColor && o->m_baseColor->m_colorID == COLOR_BLACK) continue;
 
-        auto button = buttonFace("Layers", {74, 32}, GREEN);
-        button->setPosition({
-            size.width * num("button-x") / 100.f,
-            size.height * num("button-y") / 100.f
+        auto type = o->m_objectType;
+        bool block = type == GameObjectType::Solid;
+        bool shape = type == GameObjectType::Hazard ||
+            type == GameObjectType::AnimatedHazard || type == GameObjectType::Slope;
+        if ((!block && !shape) || covered(o)) continue;
+
+        if (shape) {
+            // Paint spikes and slopes, only if they still use their default colour
+            if (opt("paint", true) && o->m_baseColor && o->m_baseColor->m_colorID == 0) {
+                o->m_baseColor->m_colorID = COLOR_WHITE;
+                lel->addToGroup(o, TAG_PAINTED, false);
+                painted++;
+            }
+            continue;
+        }
+
+        CCRect r = o->getObjectRect();
+        CCPoint mid(r.getMidX(), r.getMidY());
+        float w = r.size.width, h = r.size.height;
+        if (w <= 0 || h <= 0) continue;
+
+        if (!place(lel, ID_SQUARE, mid, w / 30.f, h / 30.f, 0, ZLayer::B1, 1, added))
+            return alert("Auto Deco failed", "Could not create deco objects. Press Undo.");
+        o->m_isHide = true;
+        lel->addToGroup(o, TAG_HIDDEN, false);
+
+        int cx = cellOf(o->getPosition().x), cy = cellOf(o->getPosition().y);
+        if (opt("outline", true)) {
+            auto open = [&](int dx, int dy) { return !solidCells.count(cellKey(cx + dx, cy + dy)); };
+            if (open(0, 1))  place(lel, ID_LINE, {mid.x, r.getMaxY() - 1}, w / 30.f, 1, 0, ZLayer::T1, 2, added);
+            if (open(0, -1)) place(lel, ID_LINE, {mid.x, r.getMinY() + 1}, w / 30.f, 1, 0, ZLayer::T1, 2, added);
+            if (open(-1, 0)) place(lel, ID_LINE, {r.getMinX() + 1, mid.y}, h / 30.f, 1, 90, ZLayer::T1, 2, added);
+            if (open(1, 0))  place(lel, ID_LINE, {r.getMaxX() - 1, mid.y}, h / 30.f, 1, 90, ZLayer::T1, 2, added);
+        }
+        if (opt("inner", false))
+            place(lel, ID_INNER, mid, w / 45.f, h / 45.f, 0, ZLayer::T1, 3, added);
+        // about 1 star per 12 blocks, in the empty space above
+        if (opt("stars", false) && ((cx * 7 + cy * 13) % 12 == 0) &&
+            !solidCells.count(cellKey(cx, cy + 3)))
+            place(lel, ID_STAR, {mid.x, mid.y + 90}, .6f, .6f, 0, ZLayer::B3, 0, added);
+    }
+
+    ui->deselectAll();
+    ui->updateButtons();
+    if (!added && !painted)
+        return alert("Auto Deco", "Nothing to decorate. Blocks may already be covered, black, hidden or decorated.");
+    Notification::create(fmt::format("Added {} deco, painted {}", added, painted),
+                         NotificationIcon::Success)->show();
+}
+
+static void undo(EditorUI* ui) {
+    auto lel = ui->m_editorLayer;
+    ui->deselectAll();
+    int changed = 0;
+    for (auto o : allObjects(lel)) {
+        if (hasGroup(o, TAG_ADDED)) {
+            lel->removeObject(o, true);
+            changed++;
+            continue;
+        }
+        if (hasGroup(o, TAG_HIDDEN)) {
+            o->m_isHide = false;
+            lel->removeFromGroup(o, TAG_HIDDEN);
+            changed++;
+        }
+        if (hasGroup(o, TAG_PAINTED)) {
+            if (o->m_baseColor) o->m_baseColor->m_colorID = 0;
+            lel->removeFromGroup(o, TAG_PAINTED);
+            changed++;
+        }
+    }
+    ui->updateButtons();
+    Notification::create(changed ? "Deco removed" : "Nothing to undo")->show();
+}
+
+class DecoPopup : public geode::Popup {
+    EditorUI* m_ui = nullptr;
+
+    void toggle(char const* key, char const* name, bool def, CCPoint pos) {
+        auto t = CCMenuItemExt::createTogglerWithStandardSprites(.7f, [key, def](CCMenuItemToggler* item) {
+            Mod::get()->setSavedValue<bool>(key, !item->isToggled());
         });
-        this->addChild(button, 100);
-        m_fields->button = button;
+        t->toggle(opt(key, def));
+        t->setPosition(pos);
+        m_buttonMenu->addChild(t);
+        auto label = CCLabelBMFont::create(name, "bigFont.fnt");
+        label->setScale(.4f);
+        label->setAnchorPoint({0, .5f});
+        label->setPosition({pos.x + 18, pos.y});
+        m_mainLayer->addChild(label);
+    }
 
-        auto panel = CCNode::create();
-        panel->setContentSize({320, 250});
-        panel->setAnchorPoint({0.5f, 0.5f});
-        panel->setPosition({
-            Mod::get()->getSavedValue<float>("panel-x", size.width / 2),
-            Mod::get()->getSavedValue<float>("panel-y", size.height / 2)
+    void button(char const* name, char const* bg, CCPoint pos, void (*fn)(EditorUI*)) {
+        auto b = CCMenuItemExt::createSpriteExtra(
+            ButtonSprite::create(name, "goldFont.fnt", bg, .9f),
+            [this, fn](CCMenuItemSpriteExtra*) {
+                auto ui = m_ui;
+                auto run = fn;
+                this->onClose(nullptr);
+                run(ui);
+            });
+        b->setPosition(pos);
+        m_buttonMenu->addChild(b);
+    }
+
+    bool init(EditorUI* ui) {
+        if (!Popup::init(360.f, 250.f)) return false;
+        m_ui = ui;
+        this->setTitle("Auto Deco");
+
+        toggle("outline", "Outline", true, {40, 190});
+        toggle("inner", "Inner detail", false, {40, 158});
+        toggle("stars", "Stars", false, {40, 126});
+        toggle("paint", "Spikes + slopes", true, {190, 190});
+        toggle("skip-decorated", "Skip decorated", true, {190, 158});
+        toggle("selection", "Selection only", false, {190, 126});
+
+        auto label = CCLabelBMFont::create("Black / skip IDs", "goldFont.fnt");
+        label->setScale(.5f);
+        label->setPosition({180, 98});
+        m_mainLayer->addChild(label);
+
+        auto input = TextInput::create(220.f, "94");
+        input->setCommonFilter(CommonFilter::Any);
+        input->setString(Mod::get()->getSavedValue<std::string>("skip-ids", "94"));
+        input->setCallback([](std::string const& s) {
+            Mod::get()->setSavedValue<std::string>("skip-ids", s);
         });
-        panel->setVisible(false);
-        this->addChild(panel, 101);
-        m_fields->panel = panel;
+        input->setPosition({180, 72});
+        m_mainLayer->addChild(input);
 
-        this->schedule(schedule_selector(AutoLayerUI::tick));
+        button("Decorate", "GJ_button_01.png", {120, 30}, decorate);
+        button("Undo", "GJ_button_06.png", {255, 30}, undo);
         return true;
     }
 
-    void tick(float) {
-        auto f = m_fields.self();
-        bool show = flag("enabled") && m_editorLayer->m_playbackMode == PlaybackMode::Not;
-        f->button->setVisible(show);
-        f->button->setScale(Mod::get()->getSettingValue<double>("button-size") * 1.5);
-        f->panel->setVisible(show && f->open);
-
-        auto current = this->selected();
-        if (current != f->lastSelected) {
-            f->lastSelected = current;
-            f->dirty = true;
+public:
+    static DecoPopup* create(EditorUI* ui) {
+        auto p = new DecoPopup();
+        if (p->init(ui)) {
+            p->autorelease();
+            return p;
         }
-        if (f->dirty && f->panel->isVisible()) this->rebuild();
-    }
-
-    GameObject* selected() {
-        if (m_selectedObject) return m_selectedObject;
-        if (m_selectedObjects && m_selectedObjects->count() > 0) {
-            return static_cast<GameObject*>(m_selectedObjects->objectAtIndex(0));
-        }
+        delete p;
         return nullptr;
     }
+};
 
-    // darker strip behind each row, like GD's lists
-    void shade(CCPoint position, CCSize size) {
-        auto back = frame("square02b_001.png", size, 0.5f);
-        back->setColor({0, 0, 0});
-        back->setOpacity(90);
-        back->setPosition(position);
-        m_fields->panel->addChild(back);
-    }
+// Draggable editor button: tap opens the popup, drag moves it
+class DecoButton : public CCLayer {
+    EditorUI* m_ui = nullptr;
+    CCSprite* m_sprite = nullptr;
+    CCPoint m_start, m_origin;
+    bool m_dragged = false;
 
-    void text(std::string const& value, CCPoint position, float width) {
-        label(m_fields->panel, value, position, width);
-    }
-
-    template <class Action>
-    void press(std::string const& title, CCPoint position, float width, Action action, char const* texture = GREEN) {
-        auto item = CCMenuItemExt::createSpriteExtra(
-            buttonFace(title, {width, 30}, texture),
-            [this, action](auto) {
-                action();
-                m_fields->dirty = true;
-            }
-        );
-        item->setPosition(position);
-        m_fields->menu->addChild(item);
-    }
-
-    template <class Change>
-    void stepper(float y, int value, Change change) {
-        this->press("-", {118, y}, 32, [change] { change(-1); });
-        this->text(std::to_string(value), {152, y}, 32);
-        this->press("+", {186, y}, 32, [change] { change(1); });
-    }
-
-    void row(float y, std::string const& name) {
-        this->shade({160, y}, {300, 34});
-        this->text(name, {56, y}, 82);
-    }
-
-    void rebuild() {
-        auto f = m_fields.self();
-        f->dirty = false;
-        f->panel->removeAllChildren();
-
-        auto back = frame("GJ_square01.png", {320, 250}, 0.8f);
-        back->setPosition({160, 125});
-        f->panel->addChild(back);
-        this->text(f->view == NONE ? "Auto Layers" : NAMES[f->view], {160, 229}, 200);
-
-        f->menu = CCMenu::create();
-        f->menu->setPosition({0, 0});
-        f->panel->addChild(f->menu, 2);
-        this->press("X", {292, 228}, 32, [this] { m_fields->open = false; }, RED);
-
-        if (f->view != NONE) return this->drawList();
-
-        char const* tabs[] = {"Basics", "Gameplay", "Tools"};
-        for (int i = 0; i < 3; i++) {
-            this->press(tabs[i], {60.f + i * 100, 192}, 96, [this, i] {
-                m_fields->tab = i;
-            }, f->tab == i ? BLUE : GREY);
-        }
-
-        if (f->tab == 0) {
-            this->categoryRow(150, BLOCKS);
-            this->categoryRow(112, HAZARDS);
-            this->categoryRow(74, DECO);
-        } else if (f->tab == 1) {
-            this->categoryRow(150, PORTALS);
-            this->categoryRow(112, ORBS);
-            this->categoryRow(74, TRIGGERS);
-        } else {
-            this->drawTools();
-        }
-        this->press("Layer Whole Level", {160, 30}, 220, [this] { this->confirmSort(); });
-    }
-
-    void categoryRow(float y, int category) {
-        this->row(y, NAMES[category]);
-        this->stepper(y, num(KEYS[category]), [this, category](int s) {
-            this->setCategory(category, num(KEYS[category]) + s, false);
+    bool init(EditorUI* ui) {
+        if (!CCLayer::init()) return false;
+        m_ui = ui;
+        auto win = CCDirector::get()->getWinSize();
+        m_sprite = CCSprite::createWithSpriteFrameName("GJ_paintBtn_001.png");
+        if (!m_sprite) return false;
+        m_sprite->setScale(.8f);
+        m_sprite->setPosition({
+            Mod::get()->getSavedValue<float>("btn-x", 60.f),
+            Mod::get()->getSavedValue<float>("btn-y", win.height - 70.f)
         });
-        this->press("Edit", {258, y}, 74, [this, category] {
-            m_fields->view = category;
-            m_fields->page = 0;
-        });
+        this->addChild(m_sprite);
+        this->setTouchEnabled(true);
+        return true;
     }
 
-    void drawTools() {
-        this->row(150, "Selected");
-        if (auto object = this->selected()) {
-            int id = object->m_objectID;
-            auto rules = loadRules();
-            int layer = rules.count(id) ? rules[id] : object->m_editorLayer;
-            this->stepper(150, layer, [this, id, layer](int s) { this->setObject(id, layer + s); });
-            this->press("Reset", {258, 150}, 74, [id] {
-                auto rules = loadRules();
-                rules.erase(id);
-                saveRules(rules);
-            });
-        } else {
-            this->text("Tap an object", {204, 150}, 170);
-        }
-
-        this->row(112, "Auto");
-        bool on = flag("auto-place");
-        this->press(on ? "ON" : "OFF", {152, 112}, 100, [on] {
-            Mod::get()->setSettingValue<bool>("auto-place", !on);
-        }, on ? GREEN : GREY);
-
-        this->row(74, "Button");
-        this->press("Smaller", {140, 74}, 90, [this] { this->resize(-0.1); });
-        this->press("Bigger", {240, 74}, 90, [this] { this->resize(0.1); });
+    void registerWithTouchDispatcher() override {
+        CCDirector::get()->getTouchDispatcher()->addTargetedDelegate(this, -200, true);
     }
 
-    void drawList() {
-        int view = m_fields->view;
-        std::map<int, int> found;
-        for (auto object : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
-            if (categoryOf(object) == view) found[object->m_objectID]++;
-        }
-        auto rules = loadRules();
-        int pages = std::max(1, (static_cast<int>(found.size()) + 3) / 4);
-        m_fields->page = std::clamp(m_fields->page, 0, pages - 1);
-
-        int index = 0;
-        for (auto const& [id, count] : found) {
-            int line = index++ - m_fields->page * 4;
-            if (line < 0 || line >= 4) continue;
-            float y = 192 - line * 34;
-            this->shade({160, y}, {300, 32});
-            if (auto icon = GameObject::createWithKey(id)) {
-                auto size = icon->getContentSize();
-                icon->setScale(24.f / std::max({size.width, size.height, 1.f}));
-                icon->setPosition({30, y});
-                m_fields->panel->addChild(icon, 1);
-            }
-            this->text(fmt::format("x{}", count), {76, y}, 44);
-            int layer = rules.count(id) ? rules[id] : num(KEYS[view]);
-            this->stepper(y, layer, [this, id, layer](int s) { this->setObject(id, layer + s); });
-        }
-        if (found.empty()) this->text("None in this level yet", {160, 140}, 260);
-
-        this->press("<", {34, 57}, 44, [this] { m_fields->page--; });
-        this->text(fmt::format("Page {}/{}", m_fields->page + 1, pages), {160, 57}, 130);
-        this->press(">", {286, 57}, 44, [this] { m_fields->page++; });
-
-        this->row(24, "Set all");
-        this->stepper(24, num(KEYS[view]), [this, view](int s) {
-            this->setCategory(view, num(KEYS[view]) + s, true);
-        });
-        this->press("Back", {258, 24}, 74, [this] { m_fields->view = NONE; });
+    bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
+        if (!this->isVisible() || !m_ui->isVisible()) return false;
+        m_start = this->convertToNodeSpace(touch->getLocation());
+        if (!m_sprite->boundingBox().containsPoint(m_start)) return false;
+        m_origin = m_sprite->getPosition();
+        m_dragged = false;
+        return true;
     }
 
-    void setObject(int id, int layer) {
-        layer = std::clamp(layer, 0, 999);
-        auto rules = loadRules();
-        rules[id] = layer;
-        saveRules(rules);
-        for (auto object : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
-            if (object->m_objectID == id) object->m_editorLayer = layer;
+    void ccTouchMoved(CCTouch* touch, CCEvent*) override {
+        auto delta = this->convertToNodeSpace(touch->getLocation()) - m_start;
+        if (ccpLength(delta) > 8.f) m_dragged = true;
+        if (m_dragged) m_sprite->setPosition(m_origin + delta);
+    }
+
+    void ccTouchEnded(CCTouch*, CCEvent*) override {
+        if (m_dragged) {
+            Mod::get()->setSavedValue<float>("btn-x", m_sprite->getPositionX());
+            Mod::get()->setSavedValue<float>("btn-y", m_sprite->getPositionY());
+        } else if (auto p = DecoPopup::create(m_ui)) {
+            p->show();
         }
     }
 
-    // clearRules also resets objects that had their own layer
-    void setCategory(int category, int layer, bool clearRules) {
-        layer = std::clamp(layer, 0, 999);
-        setNum(KEYS[category], layer);
-        auto rules = loadRules();
-        for (auto object : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
-            if (categoryOf(object) != category) continue;
-            if (clearRules) rules.erase(object->m_objectID);
-            if (!rules.count(object->m_objectID)) object->m_editorLayer = layer;
+public:
+    static DecoButton* create(EditorUI* ui) {
+        auto b = new DecoButton();
+        if (b->init(ui)) {
+            b->autorelease();
+            return b;
         }
-        if (clearRules) saveRules(rules);
+        delete b;
+        return nullptr;
     }
+};
 
-    void resize(double step) {
-        double size = Mod::get()->getSettingValue<double>("button-size");
-        Mod::get()->setSettingValue<double>("button-size", std::clamp(size + step, 0.3, 1.5));
-    }
-
-    void confirmSort() {
-        createQuickPopup("Auto Layers", "Layer the whole level? <cr>This can't be undone.</c>",
-            "Cancel", "Layer", [this](auto, bool yes) {
-                if (!yes) return;
-                auto rules = loadRules();
-                int moved = 0;
-                for (auto object : CCArrayExt<GameObject*>(m_editorLayer->m_objects)) {
-                    int target = layerFor(object, rules);
-                    if (target < 0) continue;
-                    object->m_editorLayer = target;
-                    moved++;
-                }
-                m_fields->dirty = true;
-                Notification::create(
-                    fmt::format("Layered {} objects", moved), NotificationIcon::Success
-                )->show();
-            });
-    }
-
-    bool ccTouchBegan(CCTouch* touch, CCEvent* event) {
-        auto f = m_fields.self();
-        auto point = this->convertToNodeSpace(touch->getLocation());
-        for (auto node : {f->panel, f->button}) {
-            if (node && node->isVisible() && node->boundingBox().containsPoint(point)) {
-                f->dragging = node;
-                f->offset = node->getPosition() - point;
-                f->start = point;
-                f->moved = false;
-                return true;
-            }
-        }
-        return EditorUI::ccTouchBegan(touch, event);
-    }
-
-    void ccTouchMoved(CCTouch* touch, CCEvent* event) {
-        auto f = m_fields.self();
-        if (!f->dragging) return EditorUI::ccTouchMoved(touch, event);
-        auto point = this->convertToNodeSpace(touch->getLocation());
-        if (ccpDistance(point, f->start) > 5) f->moved = true;
-        if (!f->moved) return;
-        auto size = CCDirector::get()->getWinSize();
-        auto target = point + f->offset;
-        f->dragging->setPosition({
-            std::clamp(target.x, 0.f, size.width),
-            std::clamp(target.y, 0.f, size.height)
-        });
-    }
-
-    void ccTouchEnded(CCTouch* touch, CCEvent* event) {
-        auto f = m_fields.self();
-        if (!f->dragging) return EditorUI::ccTouchEnded(touch, event);
-        auto position = f->dragging->getPosition();
-        auto size = CCDirector::get()->getWinSize();
-        if (f->dragging == f->panel) {
-            Mod::get()->setSavedValue<float>("panel-x", position.x);
-            Mod::get()->setSavedValue<float>("panel-y", position.y);
-        } else if (f->moved) {
-            setNum("button-x", position.x / size.width * 100);
-            setNum("button-y", position.y / size.height * 100);
-        } else {
-            f->open = !f->open;
-            f->dirty = true;
-            if (f->open) {
-                FMODAudioEngine::sharedEngine()->playEffect("playSound_01.ogg");
-                f->panel->stopAllActions();
-                f->panel->setScale(0.7f);
-                f->panel->runAction(CCEaseBackOut::create(CCScaleTo::create(0.25f, 1.f)));
-            }
-        }
-        f->dragging = nullptr;
-    }
-
-    void ccTouchCancelled(CCTouch* touch, CCEvent* event) {
-        if (!m_fields->dragging) return EditorUI::ccTouchCancelled(touch, event);
-        m_fields->dragging = nullptr;
+class $modify(EditorUI) {
+    bool init(LevelEditorLayer* lel) {
+        if (!EditorUI::init(lel)) return false;
+        if (auto b = DecoButton::create(this)) this->addChild(b, 100);
+        return true;
     }
 };
